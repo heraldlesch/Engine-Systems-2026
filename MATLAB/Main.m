@@ -17,7 +17,7 @@ projectFolder = fileparts(matlabFolder);
 % Add remaining folders in project folder to path
 addpath(matlabFolder);
 addpath(fullfile(projectFolder, 'Simulink'));
-addpath(fullfile(projectFolder, 'Plots'));
+addpath(fullfile(projectFolder, 'Plots')); 
 addpath(fullfile(projectFolder, 'Data'));
 
 
