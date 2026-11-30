@@ -1,5 +1,10 @@
-function ctrl = ControllerSynthesis(lin, tuning)
+function ctrl = ControllerSynthesis(lin, tuning, verbose)
+% verbose = true  (default): one summary line if everything is stable,
+%                            full stability report if something is wrong
+% verbose = false (e.g. inside the optimization): completely silent
+%                            (the caller reports the status via ctrl.stable)
 
+if nargin < 3, verbose = true; end
 
 %% 1) linearized system is extended by an integrator acting on u_alpha
 
@@ -36,30 +41,12 @@ poles_feedback = eig(A - B*K);
 % Observer poles - To check whether the estimation error converges to zero
 poles_observer = eig(A - L*C);
 
-disp('Ideal state-feedback poles (A-BK):')
-disp(poles_feedback)
-
-disp('Observer estimation-error poles (A-LC):')
-disp(poles_observer)
-
 % Compare dominant decay rates
 ratio = abs(max(real(poles_observer))) / ...
     abs(max(real(poles_feedback)));
 
-disp('Observer/state-feedback decay-rate ratio:')
-disp(ratio)
-
-if all(real(poles_feedback) < 0)
-    disp('Ideal state-feedback system is asymptotically stable.')
-else
-    disp('Ideal state-feedback system is NOT asymptotically stable.')
-end
-
-if all(real(poles_observer) < 0)
-    disp('Observer estimation-error dynamics are asymptotically stable.')
-else
-    disp('Observer estimation-error dynamics are NOT asymptotically stable.')
-end
+stable_feedback = all(real(poles_feedback) < 0);
+stable_observer = all(real(poles_observer) < 0);
 
 %% 4) LQGI Controller Matrix Synthesis
 
@@ -97,15 +84,8 @@ Ljw = squeeze(freqresp(Lopen_c, w));
 
 mu = min(abs(1 + Ljw));
 
-fprintf('\n============== OPEN-LOOP ANALYSIS ==============\n');
-fprintf('Minimum return difference mu = %.4f\n', mu);
-
 % Gain/phase margins and crossover frequency
-[Gm, Pm, Wcg, Wcp] = margin(Lopen_c);
-
-fprintf('Gain crossover frequency = %.4f rad/s\n', Wcp);
-fprintf('Phase margin = %.4f deg\n', Pm);
-
+[~, Pm, ~, Wcp] = margin(Lopen_c);
 
 %% 5.2) Closed-loop stability
 
@@ -119,17 +99,6 @@ poles_closed_c = pole(Tclosed_c);
 tol = 1e-8;
 stable_closed_c = all(real(poles_closed_c) < -tol);
 
-fprintf('\n============== CLOSED-LOOP STABILITY ==============\n')
-
-if stable_closed_c
-    disp('Continuous closed loop is stable.');
-else
-    warning('Continuous closed loop is not asymptotically stable.');
-end
-
-fprintf('Largest pole real part: %.4f\n', ...
-    max(real(poles_closed_c)));
-
 %% 5.3) Discretization
 
 % Discretize the controller
@@ -138,7 +107,6 @@ Controller_d = c2d(Controller_c, tuning.Ts, 'tustin');
 
 % ... and the plant
 Plant_d = c2d(Plant, tuning.Ts, 'zoh');
-[Ap, Bp, Cp, Dp] = ssdata(Plant_d);
 
 %% 5.4) Discrete closed-loop stability
 
@@ -156,15 +124,54 @@ rho = max(abs(poles_closed_d));
 
 stable_closed_d = rho < 1;
 
-fprintf('\n============= DISCRETE CLOSED-LOOP STABILITY =============\n');
+%% 6) Report
 
-if stable_closed_d
-    disp('Discrete closed loop is asymptotically stable.');
-else
-    warning('Discrete closed loop is NOT asymptotically stable.');
+all_stable = stable_feedback && stable_observer && stable_closed_c && stable_closed_d;
+
+if all_stable
+    if verbose
+        fprintf(['Controller stable (state feedback, observer, cont. + discrete loop) | ' ...
+                 'mu = %.3f, PM = %.1f deg, wc = %.3f rad/s, obs/fb ratio = %.2f\n'], ...
+                 mu, Pm, Wcp, ratio);
+    end
+
+elseif verbose
+    % Full report only when something is wrong
+    fprintf('\n============== CONTROLLER STABILITY REPORT ==============\n');
+
+    disp('Ideal state-feedback poles (A-BK):');      disp(poles_feedback);
+    disp('Observer estimation-error poles (A-LC):'); disp(poles_observer);
+    fprintf('Observer/state-feedback decay-rate ratio: %.4f\n\n', ratio);
+
+    if stable_feedback
+        disp('Ideal state-feedback system is asymptotically stable.');
+    else
+        disp('Ideal state-feedback system is NOT asymptotically stable.');
+    end
+    if stable_observer
+        disp('Observer estimation-error dynamics are asymptotically stable.');
+    else
+        disp('Observer estimation-error dynamics are NOT asymptotically stable.');
+    end
+
+    fprintf('\nMinimum return difference mu = %.4f\n', mu);
+    fprintf('Gain crossover frequency = %.4f rad/s\n', Wcp);
+    fprintf('Phase margin = %.4f deg\n', Pm);
+
+    if stable_closed_c
+        disp('Continuous closed loop is stable.');
+    else
+        warning('Continuous closed loop is not asymptotically stable.');
+    end
+    fprintf('Largest pole real part: %.4f\n', max(real(poles_closed_c)));
+
+    if stable_closed_d
+        disp('Discrete closed loop is asymptotically stable.');
+    else
+        warning('Discrete closed loop is NOT asymptotically stable.');
+    end
+    fprintf('Maximum pole magnitude = %.8f\n', rho);
 end
-
-fprintf('Maximum pole magnitude = %.8f\n', rho);
 
 %% Return controller results
 
@@ -196,6 +203,12 @@ ctrl.Controller_d = Controller_d;
 ctrl.Plant = Plant;
 
 ctrl.mu = mu;
+ctrl.wc = Wcp;      % gain crossover frequency [rad/s]
+ctrl.Pm = Pm;       % phase margin [deg]
+ctrl.ratio = ratio; % observer / state-feedback decay-rate ratio
 ctrl.Lopen_c = Lopen_c;
+
+% Overall stability flag (used by the tuning optimization)
+ctrl.stable = all_stable;
 
 end
