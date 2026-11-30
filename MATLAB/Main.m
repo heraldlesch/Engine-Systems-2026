@@ -84,10 +84,10 @@ LinearizedModelCheck
 %% Controller Synthesis
 
 % Tuning
-tuning.KI = 0.5;
-tuning.r1 = 6;
-tuning.r2 = 10;
-tuning.q = 0.1; % q -> 0: fast observer, trust measurement; q -> inf: slow observer, trust model 
+tuning.KI = 1;
+tuning.r1 = 10;
+tuning.r2 = 0.012;
+tuning.q = 2; % q -> 0: fast observer, trust measurement; q -> inf: slow observer, trust model 
 tuning.Ts = 0.001; % sampling rate - must be 0.001
 
 % Build controller
