@@ -1,4 +1,4 @@
-function PlotFrequencyAnalysis(Lopen_c, mu)
+function PlotFrequencyAnalysis(Lopen_c, Controller_c, mu)
 % Plot SISO Bode (mag & phase) and Nyquist (with unit circle and -1+0j)
 
 s = allmargin(Lopen_c);
@@ -17,6 +17,31 @@ else
     title(sprintf('Open-Loop Bode | max W_{cp} = %.2f rad/s (limit \\leq 4), \\mu = %.3f (limit \\geq 0.5)', ...
         maxWcp, mu));
 end
+
+% 1.1 Controller Split
+
+% Plant: 1 output, 2 inputs
+% Controller: 2 outputs, 1 input
+
+% Extract controller channels
+Controller_ign = Controller_c(1,1);
+Controller_th  = Controller_c(2,1);
+
+figure;
+bode(Controller_ign, Controller_th, Lopen_c);
+grid on;
+
+legend('Ignition contribution', ...
+    'Throttle contribution', ...
+    'Total open loop');
+
+title('Open-Loop Frequency Response');
+
+[~,~,~,Wcp_ign] = margin(Controller_ign);
+[~,~,~,Wcp_th]  = margin(Controller_th);
+
+fprintf('Ignition: %.2f rad/s\n', Wcp_ign);
+fprintf('Throttle: %.2f rad/s\n', Wcp_th);
 
 % 2. Nyquist plot
 figure('Name', 'Open-Loop Nyquist Analysis');
