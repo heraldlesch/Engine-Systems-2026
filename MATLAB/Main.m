@@ -215,7 +215,7 @@ try
     out = sim('ControllerTestModel', tEnd, options.sim_options);
 
     % Bode and Nyquist Plots
-    PlotFrequencyAnalysis(ctrl.Lopen_c, ctrl.mu);
+    PlotFrequencyAnalysis(ctrl.Lopen_c, ctrl.Controller_c, ctrl.mu);
 
     % plots and cost function evaluation
     doPlots = true;
@@ -253,7 +253,7 @@ if runOptimization
     % Simulate and plot the optimal controller
     try
         out = sim('ControllerTestModel', tEnd, options.sim_options);
-        PlotFrequencyAnalysis(ctrl.Lopen_c, ctrl.mu);
+        PlotFrequencyAnalysis(ctrl.Lopen_c, ctrl.Controller_c, ctrl.mu);
         doPlots = true;
         J = AnalyzeNonlinearController(out, nom, tuning, doPlots, options.ref);
     catch err
