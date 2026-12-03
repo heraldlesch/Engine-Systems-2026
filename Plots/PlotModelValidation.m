@@ -1,5 +1,7 @@
 function PlotModelValidation(Model, FileName, projectFolder, params, options, lin)
 
+fprintf('\n============== Validating parameters... ==============\n')
+
 % Takes a File from the Data folder and plots the input Model vs the data.
 
 % Distinguish between linear and nonlinear inputs

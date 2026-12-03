@@ -11,6 +11,9 @@ function tuning = OptimizeControllerTuning(tuning, lin, nom, params, options, tE
 %
 % optSet fields: globalSearch, names, lb, ub, maxEvalsGlobal, maxIterLocal
 
+
+fprintf('\n============== TUNING OPTIMIZATION ==============\n');
+
 names = optSet.names;
 
 % Bounds and starting point in log space (parameters stay positive,

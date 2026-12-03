@@ -1,4 +1,5 @@
 function PlotFrequencyAnalysis(Lopen_c, Controller_c, mu)
+
 % Plot SISO Bode (mag & phase) and Nyquist (with unit circle and -1+0j)
 
 s = allmargin(Lopen_c);
