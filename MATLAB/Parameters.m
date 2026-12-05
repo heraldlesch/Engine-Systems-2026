@@ -54,12 +54,13 @@ params.p_m0 = 3.7e4;
 % engine inertia
 params.omega_e0 = 75;
 
-% subsystem xy
-% ...
+
 
 %% sim options
 
 % sim options
 simopt = simset('Solver','ode1','FixedStep',1e-3,'SrcWorkspace','current');
+
+
 
 

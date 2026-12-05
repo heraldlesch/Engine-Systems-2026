@@ -7,33 +7,53 @@ runIdentification = false;
 valIdentification = false;
 disp_params       = false;
 valLinearization  = false;
+runOptimization = false;
+makeVariants = false;
 
-% === LINEARIZATION POINT TUNING ===
+% === JOINT OPTIMIZATION: OPERATING POINT + LQGI ===
 
-% === CONTROLLER TUNING ===
-
-% start values for the optimization 
+runJointOptimization = true;
 controllername_opt = 'controller_opt.mat';
+optSetJoint.globalSearch = true;
+
+% Startwerte der Reglerparameter
 tuning.KI = 1.684;
 tuning.r1 = 0.04478;
 tuning.r2 = 0.001794;
-tuning.q  = 0.03573;    % q -> 0: fast observer, trust measurement; q -> inf: slow observer, trust model
-tuning.Ts = 0.001;      % (NOT a tuning parameter, but must also be passed) sampling rate - MUST be 0.001
+tuning.q  = 0.03573;
+tuning.Ts = 0.001;
 
-% controller parameter optimization, if false -> takes directly start values
-runOptimization = false;
+% Parameter order:
+% [u_alpha, abs(du_ign), KI, r1, r2, q]
 
-% controller variants for the test bench controller1 = least aggressive ... controller3 = tuning (optimized) ... controller5 = most aggressive
-makeVariants = false;
-alpha = [0.25 0.5 0.75 1 1.3];   % r1, r2 divided by alpha: >1 more aggressive, <1 less aggressive
+optSetJoint.x0 = [ ...
+    2.5; ...
+    20; ...
+    tuning.KI; ...
+    tuning.r1; ...
+    tuning.r2; ...
+    tuning.q];
 
-% Global Optimization settings
-optSet.globalSearch   = true;                       % true: global search + fminsearch | false: fminsearch only, from tuning above
-optSet.names          = {'KI', 'r1', 'r2', 'q'};    % parameters to tune
-optSet.lb             = [0.3   0.05  0.005  0.02];  % lower bounds (global search only); KI >= 0.3 avoids "throttle off" solutions
-optSet.ub             = [5     100   10     1   ];  % upper bounds (global search only)
-optSet.maxEvalsGlobal = 120;                        % global search evaluations (~7 s each)
-optSet.maxIterLocal   = 20;                         % fminsearch iterations
+optSetJoint.lb = [ ...
+    2; ...
+    15; ...
+    0.8; ...
+    0.02; ...
+    0.0005; ...
+    0.015];
+
+optSetJoint.ub = [ ...
+    3.5; ...
+    35; ...
+    2.5; ...
+    0.1; ...
+    0.005; ...
+    0.08];
+
+optSetJoint.maxEvalsGlobal = 15;  % First test
+optSetJoint.maxIterLocal = 5;    % First test
+% === CONTROLLER TUNING ===
+
 
 % Load omega_ref and load on/off input signals
 Controller_Ref_Signals
@@ -89,11 +109,22 @@ if valIdentification
     PlotModelValidation('ParId_Engine_Torque_and_Inertia', 'dynamic_0003.mat', projectFolder, params, options);
 end
 
-%% Normalization & Linearization
 
-[nom, lin] = Linearization(params, options);
-lin.nom = nom;
+%% Normalization & Linearization / Joint Optimization
 
+if runJointOptimization
+
+    [op, tuning, nom, lin, ctrl, Jopt] = ...
+        OptimizeJoint(tuning, params, options, tEnd, optSetJoint);
+
+else
+
+    [nom, lin] = Linearization(params, options);
+    lin.nom = nom;
+
+    ctrl = ControllerSynthesis(lin, tuning);
+
+end
 %% Validation of the linearized model
 
 if valLinearization
@@ -109,7 +140,7 @@ end
 % tuning parameters are defined in input section
 
 % Build controller
-ctrl = ControllerSynthesis(lin, tuning);
+% ctrl = ControllerSynthesis(lin, tuning);
 
 % Controller matrices
 ISCS_Ad = ctrl.Ad;
@@ -123,6 +154,10 @@ ISCS_Ty = nom.omega_e;
 
 % Save matrices
 save(controllername_opt, 'ISCS_Ty', 'ISCS_Tu', 'ISCS_Ad', 'ISCS_Bd', 'ISCS_Cd', 'ISCS_Dd');
+if runJointOptimization
+    save('joint_optimization_result.mat', ...
+        'op', 'tuning', 'nom', 'Jopt');
+end
 
 %% Test controller on nonlinear engine & time-domain plots and competition cost
 fprintf('\n============== CONTROLLER BEFORE OPTIMIZATION: ==============\n');
@@ -166,3 +201,4 @@ if makeVariants
     Plot_all_scaled_controllers
     
 end
+
