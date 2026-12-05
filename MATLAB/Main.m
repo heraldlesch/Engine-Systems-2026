@@ -51,7 +51,7 @@ optSetJoint.ub = [ ...
     0.08];
 
 optSetJoint.maxEvalsGlobal = 15;  % First test
-optSetJoint.maxIterLocal = 5;    % First test
+optSetJoint.maxIterLocal = 6;    % First test
 % === CONTROLLER TUNING ===
 
 
