@@ -37,7 +37,7 @@ if doPlots
             i = iSwitch(k);
             if TLoad(i) > TLoad(i-1), lbl = 'load on'; else, lbl = 'load off'; end
             h = xline(tLoad(i), '--', lbl, 'Color', [0 0.6 0], 'LineWidth', 1.2, ...
-                      'LabelVerticalAlignment', 'bottom');
+                'LabelVerticalAlignment', 'bottom');
             if k == 1
                 h.DisplayName = 'Load switching';
             else

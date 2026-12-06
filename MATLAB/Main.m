@@ -7,33 +7,56 @@ runIdentification = false;
 valIdentification = false;
 disp_params       = false;
 valLinearization  = false;
-
-% === LINEARIZATION POINT TUNING ===
-
-% === CONTROLLER TUNING ===
-
-% start values for the optimization 
-controllername_opt = 'controller_opt.mat';
-tuning.KI = 1.684;
-tuning.r1 = 0.04478;
-tuning.r2 = 0.001794;
-tuning.q  = 0.03573;    % q -> 0: fast observer, trust measurement; q -> inf: slow observer, trust model
-tuning.Ts = 0.001;      % (NOT a tuning parameter, but must also be passed) sampling rate - MUST be 0.001
-
-% controller parameter optimization, if false -> takes directly start values
 runOptimization = false;
-
-% controller variants for the test bench controller1 = least aggressive ... controller3 = tuning (optimized) ... controller5 = most aggressive
 makeVariants = false;
-alpha = [0.25 0.5 0.75 1 1.3];   % r1, r2 divided by alpha: >1 more aggressive, <1 less aggressive
 
-% Global Optimization settings
-optSet.globalSearch   = true;                       % true: global search + fminsearch | false: fminsearch only, from tuning above
-optSet.names          = {'KI', 'r1', 'r2', 'q'};    % parameters to tune
-optSet.lb             = [0.3   0.05  0.005  0.02];  % lower bounds (global search only); KI >= 0.3 avoids "throttle off" solutions
-optSet.ub             = [5     100   10     1   ];  % upper bounds (global search only)
-optSet.maxEvalsGlobal = 120;                        % global search evaluations (~7 s each)
-optSet.maxIterLocal   = 20;                         % fminsearch iterations
+% === JOINT OPTIMIZATION: OPERATING POINT + LQGI ===
+
+runJointOptimization = true;
+optSetJoint.globalSearch = true;
+
+% --- Separation of scales: how strongly is it enforced? ---
+sepLevel = 'mild';    % 'none' | 'mild' | 'medium' | 'strong'
+
+controllername_opt = sprintf('controller_joint_%s.mat', sepLevel);
+
+% basic checks (always active)
+options.spec.mu_min          = 0.5;        % [-]     min return difference
+options.spec.wc_max          = 4;          % [rad/s] total loop crossover (course limit)
+options.spec.PM_min          = 45;         % [deg]   total loop phase margin
+options.spec.wc_ign_max      = 1000;       % [rad/s] ignition channel, implementable with Ts = 1 ms
+options.spec.omega_nom_range = [110 160];  % [rad/s] allowed nominal speed of the operating point
+
+% separation of scales:  wc_th_max  wc_ign_min  ratio_soft  w_sep
+switch sepLevel
+    case 'none',   sep = [Inf    0     1     0  ];
+    case 'mild',   sep = [10     100   20    30 ];
+    case 'medium', sep = [6      150   50    50 ];
+    case 'strong', sep = [3      200   100   100];
+    otherwise, error('Unknown sepLevel: %s', sepLevel);
+end
+options.spec.wc_th_max  = sep(1);   % [rad/s] throttle channel crossover, upper limit (hard)
+options.spec.wc_ign_min = sep(2);   % [rad/s] ignition channel crossover, lower limit (hard)
+options.spec.ratio_soft = sep(3);   % [-]     desired wc_ign / wc_th (soft)
+options.spec.w_sep      = sep(4);   % [-]     weight of the soft term (penalty per factor 10)
+
+% Start values of the controller parameters
+tuning.KI = 0.255184;
+tuning.r1 = 0.0253345;
+tuning.r2 = 0.000369666;
+tuning.q  = 0.013532;
+tuning.Ts = 0.001;
+
+% Parameter order: [u_alpha, abs(du_ign), KI, r1, r2, q]
+optSetJoint.x0 = [2.5; 20; tuning.KI; tuning.r1; tuning.r2; tuning.q];
+optSetJoint.lb = [1.5; 10; 0.05;  0.01; 1e-4; 1e-3];
+optSetJoint.ub = [3.5; 40; 2.5;   10;   0.01; 0.1 ];
+
+optSetJoint.maxEvalsGlobal = 200;   % functional test ca. 15; real run: ~100
+
+optSetJoint.nRestarts = 3;
+optSetJoint.maxIterLocal   = 100;    % functional test ca. 6; real run: ~100
+
 
 % Load omega_ref and load on/off input signals
 Controller_Ref_Signals
@@ -89,11 +112,22 @@ if valIdentification
     PlotModelValidation('ParId_Engine_Torque_and_Inertia', 'dynamic_0003.mat', projectFolder, params, options);
 end
 
-%% Normalization & Linearization
 
-[nom, lin] = Linearization(params, options);
-lin.nom = nom;
+%% Normalization & Linearization / Joint Optimization
 
+if runJointOptimization
+
+    [op, tuning, nom, lin, ctrl, Jopt] = ...
+        OptimizeJoint(tuning, params, options, tEnd, optSetJoint);
+
+else
+
+    [nom, lin] = Linearization(params, options);
+    lin.nom = nom;
+
+    ctrl = ControllerSynthesis(lin, tuning);
+
+end
 %% Validation of the linearized model
 
 if valLinearization
@@ -109,7 +143,7 @@ end
 % tuning parameters are defined in input section
 
 % Build controller
-ctrl = ControllerSynthesis(lin, tuning);
+% ctrl = ControllerSynthesis(lin, tuning);
 
 % Controller matrices
 ISCS_Ad = ctrl.Ad;
@@ -123,9 +157,13 @@ ISCS_Ty = nom.omega_e;
 
 % Save matrices
 save(controllername_opt, 'ISCS_Ty', 'ISCS_Tu', 'ISCS_Ad', 'ISCS_Bd', 'ISCS_Cd', 'ISCS_Dd');
+if runJointOptimization
+    save(sprintf('joint_optimization_result_%s.mat', sepLevel), ...
+        'op', 'tuning', 'nom', 'Jopt', 'sepLevel');
+end
 
 %% Test controller on nonlinear engine & time-domain plots and competition cost
-fprintf('\n============== CONTROLLER BEFORE OPTIMIZATION: ==============\n');
+fprintf('\n============== CONTROLLER (%s) ON NONLINEAR MODEL ==============\n', sepLevel);
 
 J_without_opt = sim_plot_cost_controller(tEnd, options, ctrl, nom, tuning, params);
 
@@ -166,3 +204,4 @@ if makeVariants
     Plot_all_scaled_controllers
     
 end
+
