@@ -13,46 +13,49 @@ makeVariants = false;
 % === JOINT OPTIMIZATION: OPERATING POINT + LQGI ===
 
 runJointOptimization = true;
-controllername_opt = 'controller_opt.mat';
 optSetJoint.globalSearch = true;
 
-% Startwerte der Reglerparameter
-tuning.KI = 1.684;
-tuning.r1 = 0.04478;
-tuning.r2 = 0.001794;
-tuning.q  = 0.03573;
+% --- Separation of scales: how strongly is it enforced? ---
+sepLevel = 'mild';    % 'none' | 'mild' | 'medium' | 'strong'
+
+controllername_opt = sprintf('controller_joint_%s.mat', sepLevel);
+
+% basic checks (always active)
+options.spec.mu_min          = 0.5;        % [-]     min return difference
+options.spec.wc_max          = 4;          % [rad/s] total loop crossover (course limit)
+options.spec.PM_min          = 45;         % [deg]   total loop phase margin
+options.spec.wc_ign_max      = 1000;       % [rad/s] ignition channel, implementable with Ts = 1 ms
+options.spec.omega_nom_range = [110 160];  % [rad/s] allowed nominal speed of the operating point
+
+% separation of scales:  wc_th_max  wc_ign_min  ratio_soft  w_sep
+switch sepLevel
+    case 'none',   sep = [Inf    0     1     0  ];
+    case 'mild',   sep = [10     100   20    30 ];
+    case 'medium', sep = [6      150   50    50 ];
+    case 'strong', sep = [3      200   100   100];
+    otherwise, error('Unknown sepLevel: %s', sepLevel);
+end
+options.spec.wc_th_max  = sep(1);   % [rad/s] throttle channel crossover, upper limit (hard)
+options.spec.wc_ign_min = sep(2);   % [rad/s] ignition channel crossover, lower limit (hard)
+options.spec.ratio_soft = sep(3);   % [-]     desired wc_ign / wc_th (soft)
+options.spec.w_sep      = sep(4);   % [-]     weight of the soft term (penalty per factor 10)
+
+% Start values of the controller parameters
+tuning.KI = 0.255184;
+tuning.r1 = 0.0253345;
+tuning.r2 = 0.000369666;
+tuning.q  = 0.013532;
 tuning.Ts = 0.001;
 
-% Parameter order:
-% [u_alpha, abs(du_ign), KI, r1, r2, q]
+% Parameter order: [u_alpha, abs(du_ign), KI, r1, r2, q]
+optSetJoint.x0 = [2.5; 20; tuning.KI; tuning.r1; tuning.r2; tuning.q];
+optSetJoint.lb = [1.5; 10; 0.05;  0.01; 1e-4; 1e-3];
+optSetJoint.ub = [3.5; 40; 2.5;   10;   0.01; 0.1 ];
 
-optSetJoint.x0 = [ ...
-    2.5; ...
-    20; ...
-    tuning.KI; ...
-    tuning.r1; ...
-    tuning.r2; ...
-    tuning.q];
+optSetJoint.maxEvalsGlobal = 200;   % functional test ca. 15; real run: ~100
 
-optSetJoint.lb = [ ...
-    2; ...
-    15; ...
-    0.8; ...
-    0.02; ...
-    0.0005; ...
-    0.015];
-
-optSetJoint.ub = [ ...
-    3.5; ...
-    35; ...
-    2.5; ...
-    0.1; ...
-    0.005; ...
-    0.08];
-
-optSetJoint.maxEvalsGlobal = 15;  % First test
-optSetJoint.maxIterLocal = 6;    % First test
-% === CONTROLLER TUNING ===
+optSetJoint.nRestarts = 3;
+optSetJoint.maxIterLocal   = 100;    % functional test ca. 6; real run: ~100
 
 
 % Load omega_ref and load on/off input signals
@@ -155,12 +158,12 @@ ISCS_Ty = nom.omega_e;
 % Save matrices
 save(controllername_opt, 'ISCS_Ty', 'ISCS_Tu', 'ISCS_Ad', 'ISCS_Bd', 'ISCS_Cd', 'ISCS_Dd');
 if runJointOptimization
-    save('joint_optimization_result.mat', ...
-        'op', 'tuning', 'nom', 'Jopt');
+    save(sprintf('joint_optimization_result_%s.mat', sepLevel), ...
+        'op', 'tuning', 'nom', 'Jopt', 'sepLevel');
 end
 
 %% Test controller on nonlinear engine & time-domain plots and competition cost
-fprintf('\n============== CONTROLLER BEFORE OPTIMIZATION: ==============\n');
+fprintf('\n============== CONTROLLER (%s) ON NONLINEAR MODEL ==============\n', sepLevel);
 
 J_without_opt = sim_plot_cost_controller(tEnd, options, ctrl, nom, tuning, params);
 

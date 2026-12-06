@@ -25,16 +25,14 @@ end
 % Controller: 2 outputs, 1 input
 
 % Extract controller channels
-Controller_ign = Controller_c(1,1);
-Controller_th  = Controller_c(2,1);
+Controller_th  = Controller_c(1,1);   % output 1 = u_alpha (throttle)
+Controller_ign = Controller_c(2,1);   % output 2 = du_ign  (ignition)
 
 figure;
-bode(Controller_ign, Controller_th, Lopen_c);
+bode(Controller_th, Controller_ign, Lopen_c);
 grid on;
 
-legend('Ignition contribution', ...
-    'Throttle contribution', ...
-    'Total open loop');
+legend('Throttle contribution', 'Ignition contribution', 'Total open loop');
 
 title('Open-Loop Frequency Response');
 

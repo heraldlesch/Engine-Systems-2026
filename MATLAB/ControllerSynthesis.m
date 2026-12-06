@@ -74,18 +74,23 @@ Controller_c = ss(Ac, Bc, Cc, Dc);
 Plant = ss(lin.As, lin.Bs, lin.Cs, lin.Ds);
 
 %% 5.1) Open-loop frequency-domain analysis
-
 % Series connection: L(s) = P(s)*C(s)
 Lopen_c = Plant * Controller_c;
 
 % Minimum return difference
 w = logspace(-3, 3, 10000);
 Ljw = squeeze(freqresp(Lopen_c, w));
-
 mu = min(abs(1 + Ljw));
 
 % Gain/phase margins and crossover frequency
 [~, Pm, ~, Wcp] = margin(Lopen_c);
+
+% Channel-wise crossover frequencies of the controller (e -> u), separation of scales
+% output 1 = u_alpha (throttle), output 2 = du_ign (ignition)
+wc_th_all  = getGainCrossover(Controller_c(1,1), 1);
+wc_ign_all = getGainCrossover(Controller_c(2,1), 1);
+if isempty(wc_th_all),  wc_th  = NaN; else, wc_th  = max(wc_th_all);  end
+if isempty(wc_ign_all), wc_ign = NaN; else, wc_ign = max(wc_ign_all); end
 
 %% 5.2) Closed-loop stability
 
@@ -205,6 +210,10 @@ ctrl.Plant = Plant;
 ctrl.mu = mu;
 ctrl.wc = Wcp;      % gain crossover frequency [rad/s]
 ctrl.Pm = Pm;       % phase margin [deg]
+
+ctrl.wc_th  = wc_th;    % throttle channel crossover [rad/s]
+ctrl.wc_ign = wc_ign;   % ignition channel crossover [rad/s]
+
 ctrl.ratio = ratio; % observer / state-feedback decay-rate ratio
 ctrl.Lopen_c = Lopen_c;
 

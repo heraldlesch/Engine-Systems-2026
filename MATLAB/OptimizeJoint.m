@@ -3,11 +3,18 @@ function [op, tuning, nom, lin, ctrl, Jopt] = ...
 % Joint optimization of:
 %   u_alpha, abs(du_ign), KI, r1, r2, q
 %
-% The objective is the original nonlinear competition cost.
+% The objective is the nonlinear competition cost plus spec penalties.
 % Ts remains fixed.
 %
 % optSetJoint fields:
 %   x0, lb, ub, globalSearch, maxEvalsGlobal, maxIterLocal
+%
+% options.spec fields (set in Main, see sepLevel):
+%   basic checks (always active):
+%     mu_min, wc_max, PM_min, wc_ign_max, omega_nom_range
+%   separation of scales (strength set by sepLevel):
+%     wc_th_max, wc_ign_min   -> hard limits (1e3 penalty, no simulation)
+%     ratio_soft, w_sep       -> soft term added to the simulated cost
 %
 % All optimization variables are represented in log space.
 
@@ -21,6 +28,18 @@ requiredFields = {'x0','lb','ub','globalSearch', ...
 for k = 1:numel(requiredFields)
     if ~isfield(optSetJoint, requiredFields{k})
         error('optSetJoint.%s is missing.', requiredFields{k});
+    end
+end
+
+requiredSpec = {'mu_min','wc_max','PM_min','wc_ign_max','omega_nom_range', ...
+                'wc_th_max','wc_ign_min','ratio_soft','w_sep'};
+
+if ~isfield(options, 'spec')
+    error('options.spec is missing (define it in the Main input section).');
+end
+for k = 1:numel(requiredSpec)
+    if ~isfield(options.spec, requiredSpec{k})
+        error('options.spec.%s is missing.', requiredSpec{k});
     end
 end
 
@@ -50,15 +69,24 @@ ub = log(ubPhysical)';
 z0 = log(x0Physical)';
 
 % Clip initial point into bounds
+if any(z0 < lb) || any(z0 > ub)
+    warning('Initial point lies outside the bounds and is clipped.');
+end
 z0 = min(max(z0, lb), ub);
 
+s = options.spec;
 fprintf('\nOptimization variables:\n');
 fprintf('  u_alpha       : %.4f ... %.4f\n', lbPhysical(1), ubPhysical(1));
 fprintf('  abs(du_ign)   : %.4f ... %.4f\n', lbPhysical(2), ubPhysical(2));
-fprintf('  KI            : %.4f ... %.4f\n', lbPhysical(3), ubPhysical(3));
-fprintf('  r1            : %.4f ... %.4f\n', lbPhysical(4), ubPhysical(4));
-fprintf('  r2            : %.4f ... %.4f\n', lbPhysical(5), ubPhysical(5));
-fprintf('  q             : %.4f ... %.4f\n', lbPhysical(6), ubPhysical(6));
+fprintf('  KI            : %.4g ... %.4g\n', lbPhysical(3), ubPhysical(3));
+fprintf('  r1            : %.4g ... %.4g\n', lbPhysical(4), ubPhysical(4));
+fprintf('  r2            : %.4g ... %.4g\n', lbPhysical(5), ubPhysical(5));
+fprintf('  q             : %.4g ... %.4g\n', lbPhysical(6), ubPhysical(6));
+fprintf('\nSpecs:\n');
+fprintf('  basic     : mu >= %.2f, wc <= %.1f rad/s, PM >= %.0f deg, wc_ign <= %.0f rad/s, omega_nom in [%.0f, %.0f] rad/s\n', ...
+        s.mu_min, s.wc_max, s.PM_min, s.wc_ign_max, s.omega_nom_range(1), s.omega_nom_range(2));
+fprintf('  separation: wc_th <= %g rad/s, wc_ign >= %g rad/s, soft ratio %g (w_sep = %g)\n', ...
+        s.wc_th_max, s.wc_ign_min, s.ratio_soft, s.w_sep);
 
 %% Cost function
 
@@ -135,26 +163,34 @@ end
 
 fprintf('\n--- Phase 2: Local refinement ---\n');
 
-% Bestes Ergebnis aus der Global Search sichern
+% Keep best result of the global search
 zGlobalBest = zStart(:);
 JGlobalBest = costFun(zGlobalBest);
 
 evalLog_Joint('reset');
 
+% MaxIter is only an upper limit; fminsearch stops earlier once
+% J changes by < TolFun and the parameters (log space) by < TolX
 optsLocal = optimset( ...
     'Display','off', ...
-    'MaxIter',optSetJoint.maxIterLocal);
+    'MaxIter',optSetJoint.maxIterLocal, ...
+    'TolFun', 0.1, ...
+    'TolX',   0.01);
 
-% Lokale Optimierung starten
-[zLocal,Jlocal] = fminsearch(costFun,zGlobalBest,optsLocal);
+% Start local optimization
+zLocal = zGlobalBest;
+for rep = 1:optSetJoint.nRestarts            % e.g. 3
+    [zLocal,~] = fminsearch(costFun, zLocal, optsLocal);
+    zLocal = min(max(zLocal(:),lb(:)),ub(:));
+end
 
-% Grenzen einhalten
+% Respect bounds
 zLocal = min(max(zLocal(:),lb(:)),ub(:));
 
-% Lokales Ergebnis erneut bewerten
+% Re-evaluate local result (clipped)
 Jlocal = costFun(zLocal);
 
-% Besseres Ergebnis auswählen
+% Keep the better result
 if Jlocal < JGlobalBest
 
     zBest = zLocal;
@@ -191,7 +227,7 @@ tuning.q  = xOpt(6);
 % Recalculate the final controller and linearization at the optimal point.
 % This also leaves the corresponding variables in the base workspace.
 
-[Jopt,nom,lin,ctrl] = EvaluateJoint( ...
+[Jopt,nom,lin,ctrl,JoptRaw] = EvaluateJoint( ...
     zBest,tuning,params,options,tEnd);
 
 if isempty(nom) || isempty(lin) || ~isfield(ctrl,'Ad')
@@ -211,8 +247,9 @@ assignin('base','nom',nom);
 fprintf('\n========== JOINT OPTIMIZATION RESULTS ==========\n');
 
 fprintf('Operating point:\n');
-fprintf('  u_alpha = %.6f\n',op.u_alpha);
-fprintf('  du_ign  = %.6f deg CA\n',op.du_ign);
+fprintf('  u_alpha   = %.6f\n',op.u_alpha);
+fprintf('  du_ign    = %.6f deg CA\n',op.du_ign);
+fprintf('  omega_nom = %.4f rad/s\n',nom.omega_e);
 
 fprintf('\nLQGI parameters:\n');
 fprintf('  KI = %.6g\n',tuning.KI);
@@ -221,8 +258,15 @@ fprintf('  r2 = %.6g\n',tuning.r2);
 fprintf('  q  = %.6g\n',tuning.q);
 fprintf('  Ts = %.6g (fixed)\n',tuning.Ts);
 
-fprintf('\nCost function:\n');
+fprintf('\nFrequency domain:\n');
+fprintf('  throttle channel wc_th  = %.2f rad/s\n', ctrl.wc_th);
+fprintf('  ignition channel wc_ign = %.1f rad/s\n', ctrl.wc_ign);
+fprintf('  ratio wc_ign / wc_th    = %.1f\n', ctrl.wc_ign / ctrl.wc_th);
+fprintf('  total loop: wc = %.3f rad/s, PM = %.1f deg, mu = %.3f\n', ctrl.wc, ctrl.Pm, ctrl.mu);
+
+fprintf('\nCost function (incl. soft separation term):\n');
 fprintf('  J = %.8f\n',Jopt);
+fprintf('  J_raw (competition cost only) = %.8f\n',JoptRaw);
 
 if optSetJoint.globalSearch
     fprintf('\nJ after global search: %.8f\n',Jglobal);
@@ -240,10 +284,9 @@ z = z(:);
 lb = lb(:);
 ub = ub(:);
 
-% Bound penalty: do not evaluate invalid candidates
 % Reject invalid optimization candidates
 if any(~isfinite(z))
-    J = 1e8;
+    J = 1e4;
     evalLog_Joint('add',J);
     return;
 end
@@ -258,15 +301,24 @@ end
 
 
 %% ============================================================
-function [J,nom,lin,ctrl] = EvaluateJoint( ...
+function [J,nom,lin,ctrl,Jraw] = EvaluateJoint( ...
     z,tuning,params,options,tEnd)
+% Cost of one candidate (log space). Specs are enforced via penalties:
+%   unstable / synthesis, linearization or sim failed          -> 1e4
+%   sim stopped early (Stop Simulation)                         -> 2e3 ... 5e3, the later the stall, the smaller
+%   spec violated (basic checks or hard separation limits)      -> 1e3*(1+violation) (no simulation needed)
+%   speed dips below 50 rad/s                                   -> J + 500 + depth of the dip
+%   soft separation term (if wc_ign/wc_th < ratio_soft)         -> J + w_sep*log10(ratio_soft / (wc_ign/wc_th))
 
 % Initialize outputs in case evaluation fails
 J = 1e4;
+Jraw = NaN;          % pure competition cost (only defined if the simulation ran through)
 nom = [];
 lin = [];
 ctrl = struct('stable',false);
 status = 'evaluation failed';
+
+s = options.spec;
 
 % Convert candidate to physical values
 x = exp(z(:));
@@ -298,74 +350,83 @@ try
         J = 1e4;
         status = 'unstable';
 
-    elseif ctrl.mu < 0.5 || ctrl.wc > 4
-
-        J = 1e3 ...
-            + 1e3*max(0,0.5-ctrl.mu) ...
-            + 1e2*max(0,ctrl.wc-4);
-
-        status = sprintf('spec violation (mu=%.3f, wc=%.3f)', ...
-            ctrl.mu,ctrl.wc);
-
     else
 
-        %% 3. Provide controller matrices to Simulink
+        %% 3. Spec check (cheap, before simulation)
 
-        ISCS_Ad = ctrl.Ad;
-        ISCS_Bd = ctrl.Bd;
-        ISCS_Cd = ctrl.Cd;
-        ISCS_Dd = ctrl.Dd;
+        viol = specViolation(ctrl, nom, s);
 
-        Ad = ISCS_Ad;
-        Bd = ISCS_Bd;
-        Cd = ISCS_Cd;
-        Dd = ISCS_Dd;
+        if viol > 0
 
-        ISCS_Tu = diag([nom.u_alpha,nom.du_ign]);
-        ISCS_Ty = nom.omega_e;
-
-        assignin('base','ISCS_Ad',ISCS_Ad);
-        assignin('base','ISCS_Bd',ISCS_Bd);
-        assignin('base','ISCS_Cd',ISCS_Cd);
-        assignin('base','ISCS_Dd',ISCS_Dd);
-
-        assignin('base','Ad',Ad);
-        assignin('base','Bd',Bd);
-        assignin('base','Cd',Cd);
-        assignin('base','Dd',Dd);
-
-        assignin('base','ISCS_Tu',ISCS_Tu);
-        assignin('base','ISCS_Ty',ISCS_Ty);
-
-        assignin('base','u_alpha',op.u_alpha);
-        assignin('base','du_ign_nom',op.du_ign);
-        assignin('base','nom',nom);
-
-        %% 4. Nonlinear closed-loop simulation
-
-        % Nichtlineare Simulation
-        out = sim('ControllerTestModel',tEnd,options.sim_options);
-        tStop = out.omega_e.Time(end);
-
-        if tStop < tEnd-1e-6
-
-            J = 2e3 + 3e3*(1-tStop/tEnd);
-            status = sprintf('simulation stopped at %.2f s',tStop);
+            J = 1e3 * (1 + viol);
+            status = sprintf('spec violated (wc_th=%.1f, wc_ign=%.0f, wc=%.2f, mu=%.2f, w_nom=%.0f)', ...
+                ctrl.wc_th, ctrl.wc_ign, ctrl.wc, ctrl.mu, nom.omega_e);
 
         else
 
-            %% 5. Original competition cost function
+            %% 4. Provide controller matrices to Simulink
 
-            J = AnalyzeNonlinearController( ...
-                out,nom,candidateTuning,false,[],options);
+            ISCS_Ad = ctrl.Ad;
+            ISCS_Bd = ctrl.Bd;
+            ISCS_Cd = ctrl.Cd;
+            ISCS_Dd = ctrl.Dd;
 
-            omega_min = min(out.omega_e.Data);
+            Ad = ISCS_Ad;
+            Bd = ISCS_Bd;
+            Cd = ISCS_Cd;
+            Dd = ISCS_Dd;
 
-            if omega_min < 50
-                J = J + 500 + 20*(50-omega_min);
-                status = sprintf('speed dip (min %.2f)',omega_min);
+            ISCS_Tu = diag([nom.u_alpha,nom.du_ign]);
+            ISCS_Ty = nom.omega_e;
+
+            assignin('base','ISCS_Ad',ISCS_Ad);
+            assignin('base','ISCS_Bd',ISCS_Bd);
+            assignin('base','ISCS_Cd',ISCS_Cd);
+            assignin('base','ISCS_Dd',ISCS_Dd);
+
+            assignin('base','Ad',Ad);
+            assignin('base','Bd',Bd);
+            assignin('base','Cd',Cd);
+            assignin('base','Dd',Dd);
+
+            assignin('base','ISCS_Tu',ISCS_Tu);
+            assignin('base','ISCS_Ty',ISCS_Ty);
+
+            assignin('base','u_alpha',op.u_alpha);
+            assignin('base','du_ign_nom',op.du_ign);
+            assignin('base','nom',nom);
+
+            %% 5. Nonlinear closed-loop simulation
+
+            out = sim('ControllerTestModel',tEnd,options.sim_options);
+            tStop = out.omega_e.Time(end);
+
+            if tStop < tEnd-1e-6
+
+                J = 2e3 + 3e3*(1-tStop/tEnd);
+                status = sprintf('simulation stopped at %.2f s',tStop);
+
             else
-                status = 'ok';
+
+                %% 6. Competition cost + soft separation term
+
+                J = AnalyzeNonlinearController( ...
+                    out,nom,candidateTuning,false,options.ref,options);
+
+                Jraw = J;                                  % unpenalized competition cost
+
+                J = J + separationPenalty(ctrl, s);
+
+                omega_min = min(out.omega_e.Data);
+
+                if omega_min < 50
+                    J = J + 500 + 20*(50-omega_min);
+                    status = sprintf('speed dip (min %.2f)',omega_min);
+                else
+                    status = sprintf('ok (wc_th=%.1f, wc_ign=%.0f, w_nom=%.0f)', ...
+                        ctrl.wc_th, ctrl.wc_ign, nom.omega_e);
+                end
+
             end
 
         end
@@ -374,30 +435,30 @@ try
 
 catch ME
 
-    % Ungültige Parameterkombination: hohe Strafkosten
-    J = 1e8;
+    % Invalid parameter combination: high penalty
+    J = 1e4;
 
-    % Prüfen, ob der Fehler durch eine ungültige sqrt-Berechnung entsteht
+    % Check whether the error comes from an invalid sqrt argument
     if contains(ME.message, 'Domain error')
 
         status = 'INVALID: sqrt domain error / pressure ratio';
 
         fprintf(2, '\n========================================\n');
-        fprintf(2, 'UNGÜLTIGER BETRIEBSPUNKT!\n');
-        fprintf(2, 'Ursache: Ungueltiges Argument unter sqrt.\n');
-        fprintf(2, 'Vermutlich p_m/p_a > 1 im Else-Zweig.\n');
-        fprintf(2, 'Strafkosten J = %.1e\n', J);
+        fprintf(2, 'INVALID OPERATING POINT!\n');
+        fprintf(2, 'Cause: invalid argument under sqrt.\n');
+        fprintf(2, 'Probably p_m/p_a > 1 in the else branch.\n');
+        fprintf(2, 'Penalty J = %.1e\n', J);
         fprintf(2, '========================================\n');
 
     else
 
         status = ['ERROR: ' ME.message];
 
-        fprintf(2, '\nFehler bei der Auswertung:\n%s\n', ME.message);
+        fprintf(2, '\nError during evaluation:\n%s\n', ME.message);
 
     end
 
-    % Fehlerhafte Ergebnisse nicht als gültig zurückgeben
+    % Do not return invalid results as valid
     nom = [];
     lin = [];
     ctrl = struct('stable', false);
@@ -406,12 +467,12 @@ end
 
 %% Log evaluation
 
-[n,Jbest] = evalLog_Joint('add',J);
+[n,Jbest,JrawBest] = evalLog_Joint('add',J,Jraw);
 
-fprintf(['Eval %3d | J = %10.4f | best = %10.4f | ' ...
+fprintf(['Eval %3d | J = %10.4f (raw %8.3f) | best = %10.4f (raw %8.3f) | ' ...
     'u_alpha = %.3f | du_ign = %.3f | KI = %.4g | ' ...
     'r1 = %.4g | r2 = %.4g | q = %.4g | %s\n'], ...
-    n,J,Jbest,op.u_alpha,op.du_ign, ...
+    n,J,Jraw,Jbest,JrawBest,op.u_alpha,op.du_ign, ...
     candidateTuning.KI,candidateTuning.r1, ...
     candidateTuning.r2,candidateTuning.q,status);
 
@@ -419,21 +480,92 @@ end
 
 
 %% ============================================================
-function [n,Jbest] = evalLog_Joint(cmd,J)
+function viol = specViolation(ctrl, nom, s)
+% Sum of relative spec violations (0 = all specs met).
+% Crossovers are compared in log10 (factors), margins relative to their limit.
 
-persistent count best
+viol = 0;
+
+th_ok  = isfinite(ctrl.wc_th)  && ctrl.wc_th  > 0;
+ign_ok = isfinite(ctrl.wc_ign) && ctrl.wc_ign > 0;
+
+% --- separation of scales (hard limits, inactive with Inf / 0) ---
+if th_ok
+    viol = viol + max(0, log10(ctrl.wc_th / s.wc_th_max));      % throttle channel too fast
+elseif isfinite(s.wc_th_max)
+    viol = viol + 1;                                             % no throttle crossover but limit active
+end
+
+if ign_ok
+    viol = viol + max(0, log10(s.wc_ign_min / ctrl.wc_ign)) ... % ignition channel too slow
+                + max(0, log10(ctrl.wc_ign / s.wc_ign_max));    % ignition channel too fast (Ts = 1 ms)
+elseif s.wc_ign_min > 0
+    viol = viol + 1;                                             % no ignition crossover but limit active
+end
+
+% --- basic checks (always active) ---
+if isfinite(ctrl.wc) && ctrl.wc > 0
+    viol = viol + max(0, log10(ctrl.wc / s.wc_max));             % total loop crossover too high
+end
+viol = viol + max(0, (s.PM_min - ctrl.Pm) / s.PM_min) ...        % total loop phase margin too small
+            + max(0, (s.mu_min - ctrl.mu) / s.mu_min);           % return difference too small
+
+% --- operating point ---
+w_lo = s.omega_nom_range(1);
+w_hi = s.omega_nom_range(2);
+viol = viol + max(0, (w_lo - nom.omega_e) / w_lo) ...            % nominal speed too low
+            + max(0, (nom.omega_e - w_hi) / w_hi);               % nominal speed too high
+
+% safety: never return Inf/NaN to the optimizer
+if ~isfinite(viol)
+    viol = 5;
+end
+
+end
+
+
+%% ============================================================
+function P = separationPenalty(ctrl, s)
+% Soft separation term: 0 if wc_ign/wc_th >= ratio_soft,
+% otherwise w_sep per factor 10 below ratio_soft.
+
+if s.w_sep == 0
+    P = 0;
+    return;
+end
+
+if isfinite(ctrl.wc_th) && isfinite(ctrl.wc_ign) && ctrl.wc_th > 0 && ctrl.wc_ign > 0
+    ratio = ctrl.wc_ign / ctrl.wc_th;
+    P = s.w_sep * max(0, log10(s.ratio_soft / ratio));
+else
+    P = s.w_sep * log10(s.ratio_soft);   % separation not measurable -> maximum soft penalty
+end
+
+end
+
+
+%% ============================================================
+function [n,Jbest,JrawBest] = evalLog_Joint(cmd,J,Jraw)
+
+persistent count best rawBest
 
 if isempty(count) || strcmp(cmd,'reset')
     count = 0;
     best = inf;
+    rawBest = NaN;
 end
 
 if strcmp(cmd,'add')
+    if nargin < 3, Jraw = NaN; end
     count = count+1;
-    best = min(best,J);
+    if J < best
+        best = J;
+        rawBest = Jraw;     % raw cost of the best (penalized) candidate
+    end
 end
 
 n = count;
 Jbest = best;
+JrawBest = rawBest;
 
 end
