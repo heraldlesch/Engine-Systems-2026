@@ -17,40 +17,23 @@ input_version = 'testbench1'; % 'testbench1' or 'previous' or 'impossible' or 'e
 
 t_settle = 10;   % [s] settling time added at the beginning (excluded from cost)
 
+options.dist_gain = 0.3;
 
 %% similar to controller testbench session 1 inputs
 if strcmp(input_version, 'testbench1')
-    rpm2rad = pi/30;          % [rpm] -> [rad/s]
-
-    % sim time
-    tEnd = 120;
-
-    % --- reference speed, defined in rpm like on the testbench ---
-    %            t [s]   n [rpm]
-    n_ref_rpm = [  0     1000;
-        29     1000;     % step up ...
-        29     1500;     % ... to 1500 rpm
-        59     1500;     % start of ramp down
-        69      750;     % end of ramp down (10 s ramp)
-        89      750;     % start of fast ramp up
-        92     2000;     % end of ramp up (3 s ramp)
-        99     2000;     % start of ramp down
-        109     1200;     % end of ramp down (10 s ramp)
-        tEnd    1200];
-
-    ref.omega = [n_ref_rpm(:,1), n_ref_rpm(:,2)*rpm2rad];   % [s, rad/s]
-
-    % --- load on/off [s, 0/1] ---
-    ref.load = [  0   0;
-        10   0;
-        10   1;     % load on  @ 1000 rpm
-        20   1;
-        20   0;     % load off @ 1000 rpm
-        40   0;
-        40   1;     % load on  @ 1500 rpm
-        50   1;
-        50   0;     % load off @ 1500 rpm
-        tEnd   0];
+    m = load('ctrltest_0005.mat');             % any of the five, same input
+    t = m.meas.time(:);
+    ref.omega = [t, m.meas.omega_e_desired.signals.values(:)];
+    ref.load  = [t, m.meas.u_l.signals.values(:)];
+    tEnd = t(end);
+end
+%% controller testbench session 2 inputs 
+if strcmp(input_version, 'testbench2')
+    m = load('ctrltest_0079.mat');             % any of the five, same input
+    t = m.meas.time(:);
+    ref.omega = [t, m.meas.omega_e_desired.signals.values(:)];
+    ref.load  = [t, m.meas.u_l.signals.values(:)];
+    tEnd = t(end);
 end
 %% old input used for optimization leading up to testbench session 1
 if strcmp(input_version, 'previous')

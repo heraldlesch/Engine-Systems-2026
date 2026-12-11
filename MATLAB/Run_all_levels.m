@@ -5,7 +5,7 @@ Simulink.sdi.clear;                    % empty the Data Inspector repository
 Simulink.sdi.setAutoArchiveMode(false);
 Simulink.sdi.setArchiveRunLimit(0);    % don't keep old runs
 
-runLevels = {'strong'};
+runLevels = {'medium'};
 
 for iRunLevel = 1:numel(runLevels)
     sepLevel = runLevels{iRunLevel};

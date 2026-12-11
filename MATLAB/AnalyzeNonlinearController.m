@@ -1,4 +1,4 @@
-function J = AnalyzeNonlinearController(out, nom, tuning, doPlots, ref, options)
+function [J, seg] = AnalyzeNonlinearController(out, nom, tuning, doPlots, ref, options)
 % 1) optionally does plots (with load switching times if ref is passed)
 % 2) calculates the cost function with current tuning parameters
 
@@ -74,7 +74,21 @@ throttle_rate_term = abs(du_alpha_dt);
 
 idx = t >= options.t_settle;       % only evaluate after settling phase
 J = trapz(t(idx), speed_err_term(idx) + throttle_rate_term(idx));
+fprintf('speed %.1f | throttle %.1f\n', ...
+    trapz(t(idx), speed_err_term(idx)), trapz(t(idx), throttle_rate_term(idx)));
 if doPlots
     fprintf('Competition cost J = %.6f\n', J);
 end
+
+
+edges = (0:10:120) + options.t_settle;            % 10 s windows, in bench record time
+seg = zeros(numel(edges)-1, 2);
+for k = 1:numel(edges)-1
+    ii = t >= edges(k) & t < edges(k+1);
+    seg(k,:) = [trapz(t(ii), speed_err_term(ii)), trapz(t(ii), throttle_rate_term(ii))];
+end
+disp(array2table(seg, 'VariableNames', {'speed','throttle'}, ...
+    'RowNames', compose('%d-%d', edges(1:end-1)'-options.t_settle, edges(2:end)'-options.t_settle)))
+
+
 end

@@ -39,17 +39,23 @@ options.spec.wc_ign_min = sep(2);   % [rad/s] ignition channel crossover, lower 
 options.spec.ratio_soft = sep(3);   % [-]     desired wc_ign / wc_th (soft)
 options.spec.w_sep      = sep(4);   % [-]     weight of the soft term (penalty per factor 10)
 
-% Start values of the controller parameters
-tuning.KI = 0.255184;
-tuning.r1 = 0.0253345;
-tuning.r2 = 0.000369666;
-tuning.q  = 0.013532;
+% Start values of the controller parameters: "old" controller (test bench session 2)
+tuning.KI = 1.684;
+tuning.r1 = 0.04478;
+tuning.r2 = 0.001794;
+tuning.q  = 0.03573;
 tuning.Ts = 0.001;
 
 % Parameter order: [u_alpha, abs(du_ign), KI, r1, r2, q]
-optSetJoint.x0 = [2.997; 17.186; tuning.KI; tuning.r1; tuning.r2; tuning.q];
+optSetJoint.x0 = [2.5; 20; tuning.KI; tuning.r1; tuning.r2; tuning.q];
 optSetJoint.lb = [1.5; 10; 0.05;  0.01; 1e-4; 1e-3];
 optSetJoint.ub = [3.5; 40; 2.5;   10;   0.01; 0.1 ];
+
+% --- keep the operating point of "old" fixed, only tune KI, r1, r2, q ---
+op_fix = [2.5; 20];                      % [u_alpha; abs(du_ign)] -> omega_nom ~ 133 rad/s
+optSetJoint.x0(1:2) = op_fix;
+optSetJoint.lb(1:2) = op_fix * 0.9999;
+optSetJoint.ub(1:2) = op_fix * 1.0001;
 
 optSetJoint.maxEvalsGlobal = 100;   % functional test ca. 15; real run: ~100
 
@@ -60,7 +66,7 @@ optSetJoint.nRestarts = 3;
 Controller_Ref_Signals
 
 %% Load Paths & Data & Parameters (or identify parameters again if specfied in input)
-Load_paths_data_params
+Load_path_data_params
 
 %% Validation of the identified parameters
 
