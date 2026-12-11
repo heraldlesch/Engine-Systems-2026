@@ -1,4 +1,4 @@
-function J = AnalyzeNonlinearController(out, nom, tuning, doPlots, ref, options)
+function [J, seg] = AnalyzeNonlinearController(out, nom, tuning, doPlots, ref, options)
 % 1) optionally does plots (with load switching times if ref is passed)
 % 2) calculates the cost function with current tuning parameters
 

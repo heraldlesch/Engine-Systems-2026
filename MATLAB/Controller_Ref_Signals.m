@@ -13,11 +13,11 @@
 
 %% SELECTION
 
-input_version = 'testbench2'; % 'testbench1' or 'previous' or 'impossible' or 'easy'
+input_version = 'testbench1'; % 'testbench1' or 'previous' or 'impossible' or 'easy'
 
 t_settle = 10;   % [s] settling time added at the beginning (excluded from cost)
 
-dist_gain = 0.3;
+options.dist_gain = 0.3;
 
 %% similar to controller testbench session 1 inputs
 if strcmp(input_version, 'testbench1')
